@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Khủng Long Chạy</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Boogaloo&family=Fredoka+One&display=swap');
+
+        :root {
+            --sky: #87CEEB;
+            --ground: #8B6914;
+            --grass: #5D8A3C;
+            --sun: #FFD700;
+            --cloud: #fff;
+            --dino: #4CAF50;
+            --cactus: #2E7D32;
+            --ui: #333;
+            --sand: #D4A853;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #d0f0ff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            font-family: 'Fredoka One', cursive;
+            overflow: hidden;
+        }
+
+        .title {
+            font-size: clamp(1.6rem, 5vw, 2.8rem);
+            color: #2E7D32;
+            text-shadow: 3px 3px 0 #A5D6A7, -1px -1px 0 #1B5E20;
+            letter-spacing: 0.05em;
+            margin-bottom: 10px;
+        }
+
+        .hud {
+            display: flex;
+            gap: 30px;
+            margin-bottom: 8px;
+            font-size: 1.1rem;
+            color: #555;
+        }
+
+        .hud span {
+            color: #2E7D32;
+            font-size: 1.3rem;
+        }
+
+        .arena {
+            position: relative;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18), 0 2px 0 #b0b0b0;
+            border: 3px solid #b8d8b0;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.82);
+            backdrop-filter: blur(3px);
+            z-index: 10;
+            gap: 12px;
+            border-radius: 13px;
+        }
+
+        .overlay h2 {
+            font-family: 'Fredoka One', cursive;
+            font-size: clamp(1.4rem, 4vw, 2rem);
+            text-align: center;
+        }
+
+        .over-title {
+            color: #c0392b;
+        }
+
+        .start-title {
+            color: #2E7D32;
+        }
+
+        .big-score {
+            font-size: 2.5rem;
+            color: #2E7D32;
+        }
+
+        .sub {
+            font-size: 0.95rem;
+            color: #888;
+            letter-spacing: 0.05em;
+        }
+
+        .btn {
+            font-family: 'Fredoka One', cursive;
+            font-size: 1rem;
+            padding: 10px 32px;
+            background: #4CAF50;
+            color: #fff;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 4px 0 #2E7D32, 0 6px 12px rgba(0, 0, 0, 0.15);
+            transition: transform 0.1s, box-shadow 0.1s;
+            letter-spacing: 0.05em;
+        }
+
+        .btn:active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 #2E7D32;
+        }
+
+        .btn:hover {
+            background: #43A047;
+        }
+
+        .hint {
+            font-size: 0.8rem;
+            color: #aaa;
+            text-align: center;
+            margin-top: 4px;
+            letter-spacing: 0.05em;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="title">🦕 Khủng Long Chạy</div>
+    <div class="hud">
+        ĐIỂM: <span id="score">0</span> &nbsp;&nbsp; CAO NHẤT: <span id="best">0</span>
+    </div>
+
+    <div class="arena">
+        <canvas id="c"></canvas>
+        <div class="overlay" id="overlay">
+            <div style="font-size:3.5rem">🦕</div>
+            <h2 class="start-title">Sẵn sàng chưa?</h2>
+            <div class="sub">Nhảy qua chướng ngại vật!</div>
+            <button class="btn" onclick="startGame()">CHƠI NGAY</button>
+            <div class="hint">SPACE / Click / Chạm để nhảy</div>
+        </div>
+    </div>
+
+    <div class="hint" style="margin-top:8px">SPACE · CLICK · CHẠM ĐỂ NHẢY — Cúi người: ↓ / Vuốt xuống</div>
+
+    <script>
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+        const overlay = document.getElementById('overlay');
+
+        // ── Responsive sizing ──────────────────────────────
+        const W = Math.min(window.innerWidth * 0.95, 820);
+        const H = Math.min(window.innerHeight * 0.55, 280);
+        canvas.width = W; canvas.height = H;
+
+        const GROUND_Y = H * 0.72;
+        const GRAVITY = 0.6;
+        const JUMP_FORCE = -13;
+
+        // ── Game state ─────────────────────────────────────
+        let dino, obstacles, clouds, particles, score, best, speed, frameCount, gameRunning, paused, animId;
+
+        // ── Dino object ────────────────────────────────────
+        function makeDino() {
+            return {
+                x: W * 0.12,
+                y: GROUND_Y,
+                w: 44, h: 52,
+                vy: 0,
+                onGround: true,
+                ducking: false,
+                legPhase: 0,
+                blinkTimer: 0,
+            };
+        }
+
+        function init() {
+            dino = makeDino();
+            obstacles = [];
+            clouds = [
+                { x: W * 0.3, y: H * 0.15, w: 80, speed: 0.4 },
+                { x: W * 0.65, y: H * 0.08, w: 60, speed: 0.3 },
+                { x: W * 0.9, y: H * 0.2, w: 100, speed: 0.5 },
+            ];
+            particles = [];
+            score = 0;
+            speed = 5;
+            frameCount = 0;
+            best = parseInt(localStorage.getItem('dinoBest') || '0');
+            document.getElementById('best').textContent = best;
+            document.getElementById('score').textContent = '0';
+        }
+
+        // ── Obstacle factory ───────────────────────────────
+        function spawnObstacle() {
+            const type = Math.random() < 0.25 && score > 10 ? 'bird' : 'cactus';
+            if (type === 'cactus') {
+                const variant = Math.floor(Math.random() * 3);
+                const widths = [28, 44, 20];
+                const heights = [54, 64, 40];
+                obstacles.push({ type: 'cactus', x: W + 20, y: GROUND_Y, w: widths[variant], h: heights[variant], variant });
+            } else {
+                const birdY = GROUND_Y - 30 - Math.random() * 50;
+                obstacles.push({ type: 'bird', x: W + 20, y: birdY, w: 38, h: 22, wing: 0 });
+            }
+        }
+
+        // ── Particles ──────────────────────────────────────
+        function spawnDust(x, y) {
+            for (let i = 0; i < 5; i++) {
+                particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 2,
+                    vy: -Math.random() * 1.5,
+                    life: 1,
+                    r: 3 + Math.random() * 3,
+                });
+            }
+        }
+
+        // ── Input ──────────────────────────────────────────
+        let duck = false;
+
+        function jump() {
+            if (!gameRunning) return;
+            if (dino.onGround) {
+                dino.vy = JUMP_FORCE;
+                dino.onGround = false;
+                spawnDust(dino.x + dino.w / 2, GROUND_Y + dino.h);
+            }
+        }
+
+        function startDuck() { duck = true; }
+        function endDuck() { duck = false; }
+
+        document.addEventListener('keydown', e => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+            if (e.code === 'ArrowDown') { e.preventDefault(); startDuck(); }
+        });
+        document.addEventListener('keyup', e => { if (e.code === 'ArrowDown') endDuck(); });
+        canvas.addEventListener('click', jump);
+
+        // Touch
+        let touchY0 = 0;
+        canvas.addEventListener('touchstart', e => { touchY0 = e.touches[0].clientY; jump(); }, { passive: true });
+        canvas.addEventListener('touchmove', e => {
+            if (e.touches[0].clientY - touchY0 > 20) startDuck();
+        }, { passive: true });
+        canvas.addEventListener('touchend', endDuck, { passive: true });
+
+        // ── Update ─────────────────────────────────────────
+        function update() {
+            frameCount++;
+
+            // Score
+            score = Math.floor(frameCount / 6);
+            document.getElementById('score').textContent = score;
+
+            // Speed ramp
+            speed = 5 + score * 0.012;
+
+            // Dino physics
+            dino.ducking = duck && dino.onGround;
+            const dinoH = dino.ducking ? 28 : 52;
+            dino.h = dinoH;
+
+            if (!dino.onGround) {
+                dino.vy += GRAVITY;
+                dino.y += dino.vy;
+                if (dino.y >= GROUND_Y) {
+                    dino.y = GROUND_Y;
+                    dino.vy = 0;
+                    dino.onGround = true;
+                    spawnDust(dino.x + dino.w / 2, GROUND_Y + dino.h);
+                }
+            }
+
+            // Leg animation
+            if (dino.onGround && !dino.ducking) dino.legPhase += 0.25;
+
+            // Blink
+            dino.blinkTimer++;
+
+            // Clouds
+            clouds.forEach(c => { c.x -= c.speed; if (c.x + c.w < 0) c.x = W + c.w; });
+
+            // Spawn obstacles
+            const minGap = Math.max(60, 130 - score * 0.4);
+            if (obstacles.length === 0 || obstacles[obstacles.length - 1].x < W - minGap - Math.random() * 180) {
+                if (frameCount > 80) spawnObstacle();
+            }
+
+            // Move obstacles
+            obstacles.forEach(o => {
+                o.x -= speed;
+                if (o.type === 'bird') o.wing += 0.15;
+            });
+            obstacles = obstacles.filter(o => o.x + o.w > -10);
+
+            // Particles
+            particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += 0.1; p.life -= 0.06; });
+            particles = particles.filter(p => p.life > 0);
+
+            // Collision
+            const dx = dino.ducking ? 6 : 6;
+            const dinoBox = { x: dino.x + dx, y: dino.y + (dino.ducking ? dino.h - 4 : 6), w: dino.w - 12, h: dino.h - 10 };
+            for (const o of obstacles) {
+                const ob = { x: o.x + 4, y: o.y, w: o.w - 8, h: o.h - 4 };
+                if (dinoBox.x < ob.x + ob.w && dinoBox.x + dinoBox.w > ob.x &&
+                    dinoBox.y < ob.y + ob.h && dinoBox.y + dinoBox.h > ob.y) {
+                    die();
+                    return;
+                }
+            }
+        }
+
+        function die() {
+            gameRunning = false;
+            cancelAnimationFrame(animId);
+            if (score > best) { best = score; localStorage.setItem('dinoBest', best); }
+            const medal = score >= 100 ? '🥇' : score >= 50 ? '🥈' : score >= 20 ? '🥉' : '💀';
+            overlay.innerHTML = `
+    <div style="font-size:2.8rem">${medal}</div>
+    <h2 class="over-title">Game Over!</h2>
+    <div class="big-score">${score}</div>
+    <div class="sub">Cao nhất: ${best}</div>
+    <button class="btn" onclick="startGame()">CHƠI LẠI</button>
+    <div class="hint">SPACE / Click / Chạm để chơi lại</div>
+  `;
+            overlay.style.display = 'flex';
+            drawDeadFrame();
+        }
+
+        // ── Drawing ────────────────────────────────────────
+        function drawSky() {
+            const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+            grad.addColorStop(0, '#b3e5fc');
+            grad.addColorStop(1, '#e0f7e9');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, GROUND_Y);
+        }
+
+        function drawSun() {
+            ctx.save();
+            ctx.fillStyle = '#FFD700';
+            ctx.shadowColor = '#FFE082';
+            ctx.shadowBlur = 18;
+            ctx.beginPath();
+            ctx.arc(W * 0.88, H * 0.12, 22, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function drawCloud(c) {
+            ctx.fillStyle = 'rgba(255,255,255,0.9)';
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y, c.w * 0.5, 14, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(c.x - c.w * 0.2, c.y + 4, c.w * 0.35, 12, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(c.x + c.w * 0.2, c.y + 5, c.w * 0.28, 10, 0, 0, Math.PI * 2); ctx.fill();
+        }
+
+        function drawGround() {
+            // Main ground
+            ctx.fillStyle = '#c8a96a';
+            ctx.fillRect(0, GROUND_Y + 52, W, H - GROUND_Y - 52);
+
+            // Grass strip
+            ctx.fillStyle = '#6abf5e';
+            ctx.fillRect(0, GROUND_Y + 50, W, 10);
+
+            // Sand strip
+            ctx.fillStyle = '#d4a853';
+            ctx.fillRect(0, GROUND_Y + 50, W, 4);
+
+            // Dashed line on ground
+            ctx.strokeStyle = '#bfa060';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([18, 12]);
+            ctx.beginPath();
+            ctx.moveTo(0, GROUND_Y + 66);
+            ctx.lineTo(W, GROUND_Y + 66);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Pebbles
+            const pebbleSeeds = [0.1, 0.25, 0.45, 0.62, 0.78, 0.93];
+            ctx.fillStyle = '#b0946a';
+            pebbleSeeds.forEach(s => {
+                ctx.beginPath();
+                ctx.ellipse(W * s, GROUND_Y + 57, 5, 3, 0, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function drawDino(d, isDead) {
+            const x = d.x, y = d.y + (d.ducking ? d.h : 0);
+            const bodyH = d.ducking ? 28 : 52;
+            const bodyW = d.ducking ? 56 : 44;
+
+            ctx.save();
+
+            const bodyColor = isDead ? '#e53935' : '#4CAF50';
+            const darkColor = isDead ? '#b71c1c' : '#2E7D32';
+            const lightColor = isDead ? '#ef9a9a' : '#A5D6A7';
+
+            if (!d.ducking) {
+                // Body
+                ctx.fillStyle = bodyColor;
+                ctx.beginPath();
+                ctx.roundRect(x, y, bodyW, bodyH * 0.65, 8);
+                ctx.fill();
+
+                // Tail
+                ctx.fillStyle = darkColor;
+                ctx.beginPath();
+                ctx.moveTo(x, y + bodyH * 0.4);
+                ctx.lineTo(x - 18, y + bodyH * 0.55);
+                ctx.lineTo(x - 10, y + bodyH * 0.25);
+                ctx.closePath();
+                ctx.fill();
+
+                // Neck + head
+                ctx.fillStyle = bodyColor;
+                ctx.beginPath();
+                ctx.roundRect(x + bodyW * 0.55, y - bodyH * 0.45, bodyW * 0.55, bodyH * 0.55, 8);
+                ctx.fill();
+
+                // Head crest
+                ctx.fillStyle = darkColor;
+                ctx.beginPath();
+                ctx.moveTo(x + bodyW * 0.8, y - bodyH * 0.44);
+                ctx.lineTo(x + bodyW * 0.65, y - bodyH * 0.7);
+                ctx.lineTo(x + bodyW + 4, y - bodyH * 0.44);
+                ctx.closePath();
+                ctx.fill();
+
+                // Mouth
+                ctx.fillStyle = darkColor;
+                ctx.beginPath();
+                ctx.roundRect(x + bodyW + 2, y - bodyH * 0.15, 10, 5, 2);
+                ctx.fill();
+
+                // Eye
+                const blink = (d.blinkTimer % 120 < 6);
+                ctx.fillStyle = '#fff';
+                if (!blink) {
+                    ctx.beginPath();
+                    ctx.arc(x + bodyW * 0.9, y - bodyH * 0.25, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#1a237e';
+                    ctx.beginPath();
+                    ctx.arc(x + bodyW * 0.93, y - bodyH * 0.27, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(x + bodyW * 0.96, y - bodyH * 0.3, 1, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.strokeStyle = '#1a237e'; ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(x + bodyW * 0.84, y - bodyH * 0.25);
+                    ctx.lineTo(x + bodyW * 0.97, y - bodyH * 0.25);
+                    ctx.stroke();
+                }
+
+                // Belly
+                ctx.fillStyle = lightColor;
+                ctx.beginPath();
+                ctx.ellipse(x + bodyW * 0.42, y + bodyH * 0.3, bodyW * 0.25, bodyH * 0.17, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Spots
+                ctx.fillStyle = darkColor;
+                ctx.globalAlpha = 0.3;
+                [{ ox: 0.15, oy: 0.15, r: 4 }, { ox: 0.35, oy: 0.08, r: 3 }].forEach(s => {
+                    ctx.beginPath();
+                    ctx.arc(x + bodyW * s.ox, y + bodyH * s.oy, s.r, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                ctx.globalAlpha = 1;
+
+                // Legs
+                const lp = d.legPhase;
+                const leg1 = Math.sin(lp) * 10;
+                const leg2 = Math.sin(lp + Math.PI) * 10;
+                ctx.fillStyle = darkColor;
+                // Left leg
+                ctx.beginPath();
+                ctx.roundRect(x + 8, y + bodyH * 0.6, 10, 16 + leg1, 4);
+                ctx.fill();
+                // Right leg
+                ctx.beginPath();
+                ctx.roundRect(x + 24, y + bodyH * 0.6, 10, 16 + leg2, 4);
+                ctx.fill();
+                // Feet
+                ctx.fillStyle = bodyColor;
+                ctx.beginPath();
+                ctx.roundRect(x + 5, y + bodyH * 0.6 + 16 + leg1, 16, 6, 3);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.roundRect(x + 21, y + bodyH * 0.6 + 16 + leg2, 16, 6, 3);
+                ctx.fill();
+
+            } else {
+                // Ducking: horizontal elongated body
+                ctx.fillStyle = bodyColor;
+                ctx.beginPath();
+                ctx.roundRect(x, y - bodyH, bodyW, bodyH, 10);
+                ctx.fill();
+
+                // Small head
+                ctx.fillStyle = bodyColor;
+                ctx.beginPath();
+                ctx.roundRect(x + bodyW - 10, y - bodyH - 16, 26, 20, 6);
+                ctx.fill();
+
+                // Eye
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(x + bodyW + 8, y - bodyH - 8, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#1a237e';
+                ctx.beginPath();
+                ctx.arc(x + bodyW + 10, y - bodyH - 9, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Short legs
+                ctx.fillStyle = darkColor;
+                ctx.beginPath(); ctx.roundRect(x + 10, y - 6, 10, 6, 3); ctx.fill();
+                ctx.beginPath(); ctx.roundRect(x + 26, y - 6, 10, 6, 3); ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        function drawCactus(o) {
+            const x = o.x, y = o.y, w = o.w, h = o.h;
+            ctx.fillStyle = '#2E7D32';
+
+            if (o.variant === 0) {
+                // Single tall
+                ctx.beginPath(); ctx.roundRect(x + w / 2 - 7, y, 14, h, 5); ctx.fill();
+                ctx.fillStyle = '#1B5E20';
+                ctx.beginPath(); ctx.roundRect(x, y + h * 0.35, w, 10, 4); ctx.fill();
+                ctx.fillStyle = '#2E7D32';
+                ctx.beginPath(); ctx.roundRect(x, y + h * 0.25, 10, 22, 4); ctx.fill();
+                ctx.beginPath(); ctx.roundRect(x + w - 10, y + h * 0.3, 10, 20, 4); ctx.fill();
+            } else if (o.variant === 1) {
+                // Triple cluster
+                ctx.beginPath(); ctx.roundRect(x + 14, y, 16, h, 5); ctx.fill();
+                ctx.beginPath(); ctx.roundRect(x, y + h * 0.3, 12, h * 0.65, 5); ctx.fill();
+                ctx.beginPath(); ctx.roundRect(x + w - 12, y + h * 0.25, 12, h * 0.7, 5); ctx.fill();
+                ctx.fillStyle = '#1B5E20';
+                ctx.beginPath(); ctx.roundRect(x + 14, y + h * 0.3, 6, 8, 3); ctx.fill();
+                ctx.beginPath(); ctx.roundRect(x + 24, y + h * 0.25, 6, 8, 3); ctx.fill();
+            } else {
+                // Short stumpy
+                ctx.beginPath(); ctx.roundRect(x + w / 2 - 6, y, 12, h, 5); ctx.fill();
+                ctx.fillStyle = '#1B5E20';
+                ctx.beginPath(); ctx.roundRect(x, y + h * 0.4, w, 8, 3); ctx.fill();
+            }
+
+            // Shine
+            ctx.fillStyle = 'rgba(255,255,255,0.12)';
+            ctx.beginPath(); ctx.roundRect(x + w / 2 - 3, y + 4, 4, h * 0.5, 2); ctx.fill();
+        }
+
+        function drawBird(o) {
+            const x = o.x, y = o.y;
+            const wf = Math.sin(o.wing);
+            ctx.fillStyle = '#6D4C41';
+            // Body
+            ctx.beginPath();
+            ctx.ellipse(x + 19, y + 11, 14, 8, 0, 0, Math.PI * 2);
+            ctx.fill();
+            // Beak
+            ctx.fillStyle = '#FF8F00';
+            ctx.beginPath();
+            ctx.moveTo(x + 33, y + 10);
+            ctx.lineTo(x + 42, y + 12);
+            ctx.lineTo(x + 33, y + 14);
+            ctx.closePath();
+            ctx.fill();
+            // Eye
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.arc(x + 28, y + 9, 3, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#000';
+            ctx.beginPath(); ctx.arc(x + 29, y + 9, 1.5, 0, Math.PI * 2); ctx.fill();
+            // Wings
+            ctx.fillStyle = '#795548';
+            ctx.beginPath();
+            ctx.ellipse(x + 15, y + 5 + wf * 8, 12, 5, -0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(x + 22, y + 18 - wf * 5, 10, 4, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function drawParticles() {
+            particles.forEach(p => {
+                ctx.save();
+                ctx.globalAlpha = p.life * 0.7;
+                ctx.fillStyle = '#c8a96a';
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            });
+        }
+
+        function drawScore() {
+            // Score milestone flash
+            if (score > 0 && score % 50 === 0 && frameCount % 12 < 6) {
+                ctx.fillStyle = 'rgba(255,215,0,0.18)';
+                ctx.fillRect(0, 0, W, H);
+            }
+        }
+
+        function drawFrame(isDead) {
+            drawSky();
+            drawSun();
+            clouds.forEach(drawCloud);
+            drawGround();
+            drawParticles();
+            obstacles.forEach(o => o.type === 'cactus' ? drawCactus(o) : drawBird(o));
+            drawDino(dino, isDead);
+            drawScore();
+        }
+
+        function drawDeadFrame() {
+            drawSky();
+            drawSun();
+            clouds.forEach(drawCloud);
+            drawGround();
+            drawParticles();
+            obstacles.forEach(o => o.type === 'cactus' ? drawCactus(o) : drawBird(o));
+            drawDino(dino, true);
+        }
+
+        // ── Game loop ──────────────────────────────────────
+        function loop() {
+            if (!gameRunning) return;
+            update();
+            drawFrame(false);
+            animId = requestAnimationFrame(loop);
+        }
+
+        function startGame() {
+            init();
+            overlay.style.display = 'none';
+            gameRunning = true;
+            loop();
+        }
+
+        // ── Preview animation ──────────────────────────────
+        function previewLoop() {
+            if (gameRunning) return;
+            dino.legPhase += 0.18;
+            dino.blinkTimer++;
+            clouds.forEach(c => { c.x -= c.speed * 0.5; if (c.x + c.w < 0) c.x = W + c.w; });
+            drawFrame(false);
+            requestAnimationFrame(previewLoop);
+        }
+
+        // ── Init ───────────────────────────────────────────
+        best = parseInt(localStorage.getItem('dinoBest') || '0');
+        document.getElementById('best').textContent = best;
+        init();
+        previewLoop();
+    </script>
+</body>
+
+</html>
